@@ -142,8 +142,12 @@ rsv_vax <- rsv_vax %>%
     week_ending = lubridate::as_date(lubridate::parse_date_time(
       week_ending, orders = c("mdy", "ymd")
     )),
-    # CDC provides this feed's coverage estimates as proportions.
-    estimate = estimate * 100,
+    # CDC provides this feed's coverage estimates as proportions. Parse explicitly
+    # because the CSV can include non-numeric estimate values in the same column.
+    estimate = readr::parse_number(
+      as.character(estimate),
+      na = c("", "NA", "N/A", "Suppressed")
+    ) * 100,
     line_type = ifelse(geographic_name == "National", "National", "State"),
     color_group = ifelse(geographic_name == "National", "National", geographic_name)
   )
