@@ -254,7 +254,14 @@ if (nrow(rsv_forecasts) > 0 && "model" %in% names(rsv_forecasts)) {
 ```{r prepare-forecasts, include=FALSE}
 
 # Combine hub ensemble forecasts
-hub_fc_raw <- bind_rows(flu_forecasts, covid_forecasts, rsv_forecasts)
+hub_fc_raw <- bind_rows(flu_forecasts, covid_forecasts, rsv_forecasts) %>%
+  left_join(
+    state_loc_lookup %>%
+      transmute(location = as.character(location),
+                geo_value = tolower(abbreviation)),
+    by = "location"
+  ) %>%
+  mutate(disease_label = tolower(disease))
 
 # Build target_end_date for plotting (prefer column if it exists; else parse from `target`)
 target_date_from_name <- as.Date(stringr::str_extract(hub_fc_raw$target, "\\d{4}-\\d{2}-\\d{2}"))
