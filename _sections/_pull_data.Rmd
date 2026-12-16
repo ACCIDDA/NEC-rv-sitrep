@@ -306,20 +306,6 @@ for (quantile_name in c("0.25", "0.75")) {
 hub_fc_pi <- hub_fc_pi_wide %>%
   rename(fc_lo = `0.25`, fc_hi = `0.75`)
 
-  # Ribbon interval
-  hub_fc_pi <- hub_fc_q %>%
-    filter(output_type_id %in% c(0.25, 0.75)) %>%
-    transmute(
-      geo_value,
-      target_end_date,
-      disease_label,
-      output_type_id,
-      value
-    ) %>%
-    tidyr::pivot_wider(names_from = output_type_id, values_from = value) %>%
-    rename(fc_lo = `0.25`, fc_hi = `0.75`) 
-}
-
 ```
 
 
