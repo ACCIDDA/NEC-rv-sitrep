@@ -1,0 +1,9 @@
+[submodule "_sections/FluSight-forecast-hub"]
+	path = _sections/FluSight-forecast-hub
+	url = https://github.com/cdcepi/FluSight-forecast-hub.git
+[submodule "_sections/covid19-forecast-hub"]
+	path = _sections/covid19-forecast-hub
+	url = https://github.com/CDCgov/covid19-forecast-hub.git
+[submodule "_sections/rsv-forecast-hub"]
+	path = _sections/rsv-forecast-hub
+	url = https://github.com/CDCgov/rsv-forecast-hub.git
