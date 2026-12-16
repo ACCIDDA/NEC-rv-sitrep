@@ -11,8 +11,7 @@ library(scales)
 #Socrata CSV endpoint for the CDC dataset
 sc2_query_url <- "https://data.cdc.gov/resource/ksfb-ug5d.csv?$limit=500000"
 flu_query_url <- "https://data.cdc.gov/resource/sw5n-wg2p.csv?$limit=500000"
-rsv_query_url <- "https://data.cdc.gov/resource/qeq7-f3ir.csv?$limit=500000"
-pedsrsv_query_url <- "https://data.cdc.gov/resource/7nbz-eajm.csv?$limit=500000"
+rsv_query_url <- "https://data.cdc.gov/resource/unnf-zmmi.csv?$limit=500000"
 
 # Optional: If you have a Socrata app token, set it here to avoid throttling:
 # app_token <- "YOUR_APP_TOKEN"
@@ -31,9 +30,28 @@ sc2_vax <- read_csv(sc2txt, show_col_types = FALSE)
 flutxt <- content(flu, "text", encoding = "UTF-8")
 flu_vax <- read_csv(flutxt, show_col_types = FALSE)
 rsvtxt <- content(rsv, "text", encoding = "UTF-8")
-rsv_vax <- read_csv(rsvtxt, show_col_types = FALSE)
+rsv_vax <- read_csv(rsvtxt, show_col_types = FALSE) %>%
+  janitor::clean_names()
 
 # Clean and subset vaccination data for current season AND prepare previous-season overlay.
+
+current_season <- function(seasons) {
+  seasons <- unique(stats::na.omit(as.character(seasons)))
+  season_years <- suppressWarnings(as.integer(stringr::str_extract(seasons, "^\\d{4}")))
+  if (!length(seasons) || all(is.na(season_years))) {
+    stop("No valid vaccination seasons were returned by the CDC data source.")
+  }
+  seasons[which.max(season_years)]
+}
+
+season_year <- function(season) {
+  as.integer(stringr::str_extract(season, "^\\d{4}"))
+}
+
+covid_current_season <- current_season(sc2_vax$covid_season)
+flu_current_season <- current_season(flu_vax$influenza_season)
+covid_previous_season <- paste0(season_year(covid_current_season) - 1L, "-", season_year(covid_current_season))
+flu_previous_season <- paste0(season_year(flu_current_season) - 1L, "-", season_year(flu_current_season))
 
 # ---- COVID (SC2) ----
 sc2_vax <- sc2_vax %>%
@@ -48,18 +66,21 @@ current_vax_sc2 <- sc2_vax %>%
          geographic_name %in% c("Arizona", "Colorado", "New Mexico", "Utah", "National"),
          demographic_level == "Overall",
          indicator_label == "Up-to-date",
-         covid_season == "2025-2026"
+         covid_season == covid_current_season
   )
 
-# Previous-season (2024-2025) data shifted forward 1 year to overlay on current x-axis
+if (nrow(current_vax_sc2) == 0) {
+  stop("The CDC COVID feed returned no overall national or selected-state coverage for its latest season.")
+}
+
+# Previous-season data shifted forward 1 year to overlay on current x-axis
 prev_vax_sc2 <- sc2_vax %>%
   filter(vaccine == "COVID",
          geographic_level %in% c("State","National"),
          geographic_name %in% c("Arizona", "Colorado", "New Mexico", "Utah", "National"),
          demographic_level == "Overall",
          indicator_label == "Up-to-date",
-         covid_season == "2024-2025",
-         as.Date(week_ending) >= as.Date("2024-10-01")  # keep only rows on/after Oct 1, 2024
+         covid_season == covid_previous_season
   ) %>%
   mutate(week_ending = week_ending + years(1))  # shift forward to align with current-season dates
 
@@ -75,8 +96,12 @@ current_vax_flu <- flu_vax %>%
          geographic_name %in% c("Arizona", "Colorado", "New Mexico", "Utah", "National"),
          demographic_level == "Overall",
          indicator_label == "Up-to-date",
-         influenza_season == "2025-2026"
+         influenza_season == flu_current_season
   )
+
+if (nrow(current_vax_flu) == 0) {
+  stop("The CDC influenza feed returned no overall national or selected-state coverage for its latest season.")
+}
 
 prev_vax_flu <- flu_vax %>%
   filter(vaccine == "FLU",
@@ -84,38 +109,64 @@ prev_vax_flu <- flu_vax %>%
          geographic_name %in% c("Arizona", "Colorado", "New Mexico", "Utah", "National"),
          demographic_level == "Overall",
          indicator_label == "Up-to-date",
-         influenza_season == "2024-2025",
-         as.Date(week_ending) >= as.Date("2024-10-01")
+         influenza_season == flu_previous_season
   ) %>%
   mutate(week_ending = week_ending + years(1))
+
+# ---- Season labels and line styles ----
+covid_current_label <- paste0("Current (", substr(covid_current_season, 1, 4), "-", substr(covid_current_season, 8, 9), ")")
+covid_previous_label <- paste0("Previous (", substr(covid_previous_season, 1, 4), "-", substr(covid_previous_season, 8, 9), ")")
+flu_current_label <- paste0("Current (", substr(flu_current_season, 1, 4), "-", substr(flu_current_season, 8, 9), ")")
+flu_previous_label <- paste0("Previous (", substr(flu_previous_season, 1, 4), "-", substr(flu_previous_season, 8, 9), ")")
+
+make_linetype_keys <- function(current_label, previous_label) {
+  keys <- c(
+    paste(current_label, c("State", "National"), sep = "."),
+    paste(previous_label, c("State", "National"), sep = ".")
+  )
+  list(
+    values = stats::setNames(c("solid", "longdash", "dotted", "dotdash"), keys),
+    labels = stats::setNames(
+      c("Current — State", "Current — National", "Previous — State", "Previous — National"),
+      keys
+    )
+  )
+}
+
+covid_linetypes <- make_linetype_keys(covid_current_label, covid_previous_label)
+flu_linetypes <- make_linetype_keys(flu_current_label, flu_previous_label)
 
 # ---- RSV ----
 rsv_vax <- rsv_vax %>%
-  mutate(week_ending = lubridate::ymd(week_ending),
-         line_type = ifelse(geography_name == "National", "National", "State"),
-         color_group = ifelse(geography_name == "National", "National", geography_name),
-         rsv_season = "2025-2026")
-
-current_vax_rsv <- rsv_vax %>%
-  filter(age_group == "50+ years",
-         geography_level %in% c("State", "National"),
-         geography_name %in% c("Arizona", "Colorado", "New Mexico", "Utah", "National"),
-         demographic_level == "Overall",
-         indicator_label == "Up-to-date",
-         rsv_season == "2025-2026"
-
+  mutate(
+    week_ending = lubridate::as_date(lubridate::parse_date_time(
+      week_ending, orders = c("mdy", "ymd")
+    )),
+    # CDC provides this feed's coverage estimates as proportions.
+    estimate = estimate * 100,
+    line_type = ifelse(geographic_name == "National", "National", "State"),
+    color_group = ifelse(geographic_name == "National", "National", geographic_name)
   )
 
-prev_vax_rsv <- rsv_vax %>%
-  filter(age_group == "50+ years",
+current_vax_rsv <- rsv_vax %>%
+  filter(age_group %in% c("75 years and older", "50-74 years (high risk)"),
          geography_level %in% c("State", "National"),
          geography_name %in% c("Arizona", "Colorado", "New Mexico", "Utah", "National"),
          demographic_level == "Overall",
-         indicator_label == "Up-to-date",
-         rsv_season == "2024-2025",
-         as.Date(week_ending) >= as.Date("2024-10-01")  # keep only rows on/after Oct 1, 2024
+         indicator_category_label == "Vaccinated",
+         suppression_flag == 0
   ) %>%
-  mutate(week_ending = week_ending + years(1))
+  mutate(
+    age_group = dplyr::recode(
+      age_group,
+      "75 years and older" = "Adults 75+",
+      "50-74 years (high risk)" = "Adults 50-74 with high-risk conditions"
+    )
+  )
+
+if (nrow(current_vax_rsv) == 0) {
+  stop("The CDC RSV feed returned no unsuppressed estimates for the selected age groups and states.")
+}
 
 # ---- Colors (keep mapping used previously) ----
 vax_colors <- c(
@@ -126,32 +177,19 @@ vax_colors <- c(
   "National" = "black"
 )
 
-# ---- Plotting: add previous-season trajectories as dotted, half-transparent lines in same color ----
-# combine current + previous with a season label to make mapping simpler
+# ---- Prepare season comparisons for COVID and flu; RSV is reported as a single-season series ----
 sc2_combined <- bind_rows(
-  current_vax_sc2 %>% mutate(season = "Current (2025-26)"),
-  prev_vax_sc2    %>% mutate(season = "Previous (2024-25)")
+  current_vax_sc2 %>% mutate(season = covid_current_label),
+  prev_vax_sc2    %>% mutate(season = covid_previous_label)
 ) %>% mutate(geo_name = geographic_name)
 
 flu_combined <- bind_rows(
-  current_vax_flu %>% mutate(season = "Current (2025-26)"),
-  prev_vax_flu    %>% mutate(season = "Previous (2024-25)")
+  current_vax_flu %>% mutate(season = flu_current_label),
+  prev_vax_flu    %>% mutate(season = flu_previous_label)
 ) %>% mutate(geo_name = geographic_name)
 
-rsv_combined <- bind_rows(
-  current_vax_rsv %>% mutate(season = "Current (2025-26)"),
-  prev_vax_rsv    %>% mutate(season = "Previous (2024-25)")
-) %>% mutate(geo_name = ifelse(!is.na(geography_name), geography_name, geographic_name))  # handle naming differences
-
-# linetype keys (interaction of season and source type)
-lt_keys <- c(
-  "Current (2025-26).State",
-  "Current (2025-26).National",
-  "Previous (2024-25).State",
-  "Previous (2024-25).National"
-)
-lt_vals <- c("solid", "longdash", "dotted", "dotdash")
-lt_labels <- c("Current — State", "Current — National", "Previous — State", "Previous — National")
+rsv_combined <- current_vax_rsv %>%
+  mutate(geo_name = geography_name)
 
 # Common x-axis scale: month/day labels with monthly breaks
 x_scale <- scale_x_date(date_labels = "%b %d", date_breaks = "1 month")
@@ -164,17 +202,17 @@ sc2_g1 <- ggplot(sc2_combined,
                      alpha = season,
                      group = interaction(geo_name, season))) +
   geom_line(linewidth = 1) +
-  geom_point(data = filter(sc2_combined, season == "Current (2025-26)"),
+  geom_point(data = filter(sc2_combined, season == covid_current_label),
              aes(x = week_ending, y = estimate, color = color_group, group = geo_name),
              size = 2) +
   scale_color_manual(values = vax_colors,
                      breaks = c("Arizona","Colorado","New Mexico","Utah","National"),
                      name = "Geography") +
-  scale_linetype_manual(values = setNames(lt_vals, lt_keys),
-                        breaks = lt_keys,
-                        labels = lt_labels,
+  scale_linetype_manual(values = covid_linetypes$values,
+                        breaks = names(covid_linetypes$values),
+                        labels = covid_linetypes$labels,
                         name = "Line type") +
-  scale_alpha_manual(values = c("Current (2025-26)" = 1, "Previous (2024-2025)" = 0.55, "Previous (2024-25)" = 0.55),
+  scale_alpha_manual(values = stats::setNames(c(1, 0.55), c(covid_current_label, covid_previous_label)),
                      guide = "none") +
   x_scale +
   scale_y_continuous(labels = label_number(scale = 1, suffix = "%")) +
@@ -182,7 +220,7 @@ sc2_g1 <- ggplot(sc2_combined,
     title = "COVID VACCINATION",
     subtitle = "Adult (18+) Vaccination Coverage — National + AZ/CO/NM/UT",
     x = "Week ending",
-    y = "Coverage (% Up-to-date)",
+    y = "Seasonal coverage (%)",
     caption = "Source: NIS-FRVM (CDC)"
   ) +
   guides(
@@ -226,24 +264,24 @@ flu_g1 <- ggplot(flu_combined,
                      alpha = season,
                      group = interaction(geo_name, season))) +
   geom_line(linewidth = 1) +
-  geom_point(data = filter(flu_combined, season == "Current (2025-26)"),
+  geom_point(data = filter(flu_combined, season == flu_current_label),
              aes(x = week_ending, y = estimates, color = color_group, group = geo_name),
              size = 2) +
   scale_color_manual(values = vax_colors,
                      breaks = c("Arizona","Colorado","New Mexico","Utah","National"),
                      name = "Geography") +
-  scale_linetype_manual(values = setNames(lt_vals, lt_keys),
-                        breaks = lt_keys,
-                        labels = lt_labels,
+  scale_linetype_manual(values = flu_linetypes$values,
+                        breaks = names(flu_linetypes$values),
+                        labels = flu_linetypes$labels,
                         name = "Line type") +
-  scale_alpha_manual(values = c("Current (2025-26)" = 1, "Previous (2024-25)" = 0.55), guide = "none") +
+  scale_alpha_manual(values = stats::setNames(c(1, 0.55), c(flu_current_label, flu_previous_label)), guide = "none") +
   x_scale +
   scale_y_continuous(labels = label_number(scale = 1, suffix = "%")) +
   labs(
     title = "FLU VACCINATION",
     subtitle = "Adult (18+) Vaccination Coverage — National + AZ/CO/NM/UT",
     x = "Week ending",
-    y = "Coverage (% Up-to-date)",
+    y = "Seasonal coverage (%)",
     caption = "Source: NIS-FRVM (CDC)"
   ) +
   guides(
@@ -275,29 +313,27 @@ cat('</div>')
 rsv_g1 <- ggplot(rsv_combined,
                  aes(x = week_ending, y = estimate,
                      color = color_group,
-                     linetype = interaction(season, line_type),
-                     alpha = season,
-                     group = interaction(geo_name, season))) +
+                     linetype = line_type,
+                     group = interaction(geo_name, age_group))) +
   geom_line(linewidth = 1) +
-  geom_point(data = filter(rsv_combined, season == "Current (2025-26)"),
-             aes(x = week_ending, y = estimate, color = color_group, group = geo_name),
+  geom_point(aes(x = week_ending, y = estimate, color = color_group),
              size = 2) +
+  facet_wrap(~ age_group) +
   scale_color_manual(values = vax_colors,
                      breaks = c("Arizona","Colorado","New Mexico","Utah","National"),
                      name = "Geography") +
-  scale_linetype_manual(values = setNames(lt_vals, lt_keys),
-                        breaks = lt_keys,
-                        labels = lt_labels,
+  scale_linetype_manual(values = c("State" = "solid", "National" = "longdash"),
+                        breaks = c("State", "National"),
+                        labels = c("State", "National"),
                         name = "Line type") +
-  scale_alpha_manual(values = c("Current (2025-26)" = 1, "Previous (2024-25)" = 0.55), guide = "none") +
   x_scale +
   scale_y_continuous(labels = label_number(scale = 1, suffix = "%")) +
   labs(
     title = "RSV VACCINATION",
-    subtitle = "Adults 75+ or 50─74 Years with High-Risk Conditions — National + AZ/CO/NM/UT",
+    subtitle = "Weekly cumulative coverage — National + AZ/CO/NM/UT",
     x = "Week ending",
-    y = "Coverage (% Up-to-date)",
-    caption = "Source: NIS-FRVM (CDC)"
+    y = "Ever vaccinated (%)",
+    caption = "Source: CDC RespVaxView, NIS-FRVM (2026-27)"
   ) +
   guides(
   color = guide_legend(nrow = 2, byrow = TRUE, title.position = "top"),
@@ -319,9 +355,7 @@ theme(
 
 cat('<div class="tab-pane fade" id="rsv">')
 
-#print(rsv_g1)
-
-print("RSV vaccination coverage is not shown at this time due to an issue with the availability of state-specific coverage estimates.")
+print(rsv_g1)
 
 cat('</div>')
 
@@ -334,7 +368,7 @@ cat('</div>')
   <ul style="list-style-type: none; padding-left: 0;">
     <li>
         <p>
-      These figures show  national and state-level trends in vaccination coverage, representing percentage of the (age-specific) population 'up-to-date' for vaccination against COVID-19 or flu based on National Immunization Survey Fall Respiratory Virus Module (NIS-FRVM, previously called the Adult COVID Module or NIS-ACM) data. Data are shown for the 2025-2026 respiratory virus season, beginning October 2025, and for the previous 2024-2025 season (low-opacity, dotted lines). NIS-FRVM estimates are derived from self-report data obtained through phone surveys and may differ from estimates based on other data sources. In addition to random error associated with taking a sample, NIS-FRVM data are subject to errors resulting from incomplete sample frame, selection bias, and errors in self-reported vaccination status. Estimates are weighted to selected sociodemographic characteristics of the U.S. population to reduce possible bias from incomplete sample frame and selection bias. Visit <a href="https://www.cdc.gov/nis/about/index.html">National Immunization Survey</a> for more information on survey methodology.
+      These figures show weekly national and state-level vaccination coverage from CDC RespVaxView. COVID-19 and influenza coverage is shown for adults 18 years and older for the latest season in the CDC data, with the previous season overlaid for comparison. RSV coverage is shown for adults 75 years and older and adults 50–74 years with high-risk conditions, the groups included in CDC's adult RSV vaccination recommendations. RSV estimates represent the percentage ever vaccinated and are shown for the 2026–27 season; prior-season comparisons are not available in this feed. NIS-FRVM estimates are based on self-reported vaccination status, are updated as new survey responses are collected, and may be suppressed for small sample sizes. The survey is subject to sampling error, incomplete sample frames, selection bias, and recall error. See CDC's <a href="https://data.cdc.gov/d/ksfb-ug5d">COVID-19</a>, <a href="https://data.cdc.gov/d/sw5n-wg2p">influenza</a>, and <a href="https://data.cdc.gov/d/unnf-zmmi">RSV</a> data, <a href="https://www.cdc.gov/respvaxview/about/index.html">RespVaxView</a>, and the <a href="https://www.cdc.gov/nis/about/index.html">National Immunization Survey</a> for details.
       <br><br>
       <b>
       </b>

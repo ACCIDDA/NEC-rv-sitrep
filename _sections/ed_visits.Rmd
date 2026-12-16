@@ -41,23 +41,62 @@ disease_cols <- setNames(okabe_ito[seq_along(diseases_to_plot)], diseases_to_plo
 plot_one_disease_nssp <- function(dz) {
 
   dz_col <- disease_cols[[dz]]
+  latest_nssp <- nssp_plot_data %>%
+    filter(disease_label == dz, season == "Current") %>%
+    latest_observations("week_end", today)
+  disease_season_labels <- respiratory_season_labels(latest_nssp$week_end)
+  missing_geos <- setdiff(toupper(geo_ids), latest_nssp$state_label)
+  availability_note <- if (length(missing_geos)) {
+    missing_states <- state_names[match(missing_geos, toupper(geo_ids))]
+    paste("No current data returned for:", paste(missing_states, collapse = ", "))
+  } else {
+    NULL
+  }
 
   ggplot(
     nssp_plot_data %>% filter(disease_label == dz),
     aes(x = week_end, y = ed_pct, linetype = season, alpha = season)
   ) +
     geom_line(linewidth = 1, color = dz_col) +
+    geom_point(
+      data = latest_nssp,
+      aes(x = week_end, y = ed_pct),
+      inherit.aes = FALSE,
+      color = dz_col,
+      size = 2
+    ) +
+    geom_label(
+      data = latest_nssp,
+      aes(x = week_end, y = Inf, label = freshness_label, color = freshness),
+      inherit.aes = FALSE,
+      hjust = 1.02,
+      vjust = 1.2,
+      size = 2.7,
+      fill = "white",
+      show.legend = FALSE
+    ) +
     geom_vline(xintercept = today, linetype = "dotted") +
     facet_wrap(~ state_label, scales = "fixed", ncol = 2) +
+    scale_color_manual(values = c("Recent" = "#2E7D32", "Delayed" = "#B22222"), guide = "none") +
     scale_linetype_manual(
       name = NULL,
       values = c("Current" = "solid", "Previous season" = "dotted"),
-      labels = c("Current" = "Current (2026-27)", "Previous season" = "Previous (2025-26)")
+      labels = c(
+        "Current" = disease_season_labels[["current"]],
+        "Previous season" = disease_season_labels[["previous"]]
+      )
     ) +
     scale_alpha_manual(values = c("Current" = 1, "Previous season" = 0.7), guide = "none") +
     labs(
       title = dz,
-      subtitle = "Percent of all Emergency Department Visits (NSSP)",
+      subtitle = paste(
+        c(
+          "Percent of all ED visits (NSSP); red labels are at least 21 days old.",
+          "Recent weeks are preliminary and may be revised.",
+          availability_note
+        ),
+        collapse = "\n"
+      ),
       x = NULL,
       y = "Percent of ED visits",
       caption = "Data source: National Syndromic Surveillance Program (NSSP)"
@@ -113,7 +152,7 @@ cat('</div>')
   <ul style="list-style-type: none; padding-left: 0;">
     <li>
         <p>
-      This figure shows the state-level trends in the impact of respiratory virus activity on emergency department (ED) visits based on National Syndromic Surveillance Program (NSSP) data. The broad coverage of this emergency department sample helps to provide reasonable estimates of how much symptomatic illness each virus is causing in each state. The percentage of visits for each disease out of all ED visits is shown to allow comparability across time and across states despite different overall ED visit volume. Data from the previous season, represented with dotted lines, are also shown for comparison. The dashed black vertical line represents the current report date, but the most updated available data may not be as recent. <br>
+      This figure shows weekly respiratory illness ED visits as a percentage of all ED visits, based on National Syndromic Surveillance Program (NSSP) data. Each state panel marks the latest observation date and its age; red labels indicate observations at least 21 days old. Recent NSSP data are preliminary: facility reports arrive at different times and are backfilled, so recent weeks may be revised. Data from the previous respiratory season are shifted forward by one year for comparison. <br>
       <b>
       Forecasts: <br>
       </b>

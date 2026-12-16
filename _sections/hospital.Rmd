@@ -49,6 +49,22 @@ disease_cols <- setNames(okabe_ito[seq_along(diseases_to_plot)], diseases_to_plo
 plot_one_disease <- function(dz) {
 
   dz_col <- disease_cols[[dz]]
+  latest_nhsn <- nhsn_plot_data %>%
+    filter(disease_label == dz, season == "Current") %>%
+    latest_observations("target_end_date", today)
+  disease_season_labels <- respiratory_season_labels(latest_nhsn$target_end_date)
+  missing_geos <- setdiff(toupper(geo_ids), latest_nhsn$state_label)
+  availability_note <- if (length(missing_geos)) {
+    missing_states <- state_names[match(missing_geos, toupper(geo_ids))]
+    paste("No current data returned for:", paste(missing_states, collapse = ", "))
+  } else {
+    NULL
+  }
+  forecast_note <- if (nrow(hub_fc_med %>% filter(toupper(disease_label) == dz)) == 0) {
+    "No hub ensemble forecast is available for this report date."
+  } else {
+    NULL
+  }
 
   ggplot(
     nhsn_plot_data %>% filter(disease_label == dz),
@@ -76,20 +92,52 @@ plot_one_disease <- function(dz) {
       color = dz_col
     ) +
 
+    geom_point(
+      data = latest_nhsn,
+      aes(x = target_end_date, y = observation),
+      inherit.aes = FALSE,
+      color = dz_col,
+      size = 2
+    ) +
+
+    geom_label(
+      data = latest_nhsn,
+      aes(x = target_end_date, y = Inf, label = freshness_label, color = freshness),
+      inherit.aes = FALSE,
+      hjust = 1.02,
+      vjust = 1.2,
+      size = 2.7,
+      fill = "white",
+      show.legend = FALSE
+    ) +
+
     geom_vline(xintercept = today, linetype = "dotted") +
 
     facet_wrap(~ state_label, scales = "free_y", ncol = 2) +
 
+    scale_color_manual(values = c("Recent" = "#2E7D32", "Delayed" = "#B22222"), guide = "none") +
+
     scale_linetype_manual(
       name = NULL,
       values = c("Current" = "solid", "Previous season" = "dotted"),
-      labels = c("Current" = "Current (2026–27)", "Previous season" = "Previous (2025–26)")
+      labels = c(
+        "Current" = disease_season_labels[["current"]],
+        "Previous season" = disease_season_labels[["previous"]]
+      )
     ) +
     scale_alpha_manual(values = c("Current" = 1, "Previous season" = 0.7), guide = "none") +
 
     labs(
       title = dz,
-      subtitle = "Total State-level Hospital Admissions\n(with associated hub ensemble forecasts)",
+      subtitle = paste(
+        c(
+          "Latest observation date shown in each panel; red labels are at least 21 days old.",
+          "Recent NHSN weeks may be revised.",
+          availability_note,
+          forecast_note
+        ),
+        collapse = "\n"
+      ),
       x = NULL,
       y = "Weekly hospital admissions",
       caption = "Data Source: National Healthcare Safety Network (NHSN)"
@@ -154,7 +202,7 @@ cat('</div>')
 <div class="summary-box">
   <ul style="list-style-type: none; padding-left: 0;">
     <li>
-      This figure shows trends in hospitalizations based on data from the National Healthcare Safety Network (NHSN). Total number of weekly hospital admissions per disease are reported and each state sub-chart has a different Y-axis scale. Hospitalizations represent an estimate of the burden of severe disease and impact on the on healthcare system for each virus. Data from the previous season, represented with dotted lines, are also shown for comparison. The dashed black vertical line represents the current report date, but the most updated available data may not be as recent.<br>
+      This figure shows weekly hospital admissions from the National Healthcare Safety Network (NHSN). Each state panel marks the latest observation date and the age of that data; red labels indicate observations at least 21 days old. NHSN reports complete Sunday–Saturday weeks, so the latest available week may end several days before the report date. Data from the previous respiratory season are shifted forward by one year for comparison. Recent values may be revised as reports are updated.<br>
       <b>
       Forecasts: <br>
       </b> In addition, we have included the most recent hub ensemble forecasts from each of the corresponding collaborative hubs: COVID-19 Forecast Hub, FluSight Forecast Hub, and RSV Forecast Hub. The hub ensembles are an average of each of the contributed models to the hub, where the dashed lines show the median estimated hospitalizations for the upcoming 1-4 weeks, and the shaded region indicates the 95% prediction intervals. Hub ensembles tend to be robust, as they incorporate insight from numerous teams and models.

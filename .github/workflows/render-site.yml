@@ -23,7 +23,7 @@ jobs:
       - name: Set up R
         uses: r-lib/actions/setup-r@v2
         with:
-          r-version: "4.4"
+          r-version: "4.6.1"
 
       - name: Set up Pandoc
         uses: r-lib/actions/setup-pandoc@v2
@@ -31,68 +31,92 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            libcurl4-openssl-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libfribidi-dev \
-            libharfbuzz-dev \
-            libjpeg-dev \
-            libpng-dev \
-            libssl-dev \
-            libtiff5-dev \
-            libuv1-dev \
-            libxml2-dev
+          sudo apt-get install -y --no-install-recommends \
+            libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev \
+            libcairo2-dev libfreetype6-dev libharfbuzz-dev libfribidi-dev \
+            libpng-dev libjpeg-dev libtiff5-dev
 
       - name: Install dependencies
         env:
-          GITHUB_PAT: ${{ secrets.AMPH_FORECAST_SUITE_PAT != '' && secrets.AMPH_FORECAST_SUITE_PAT || github.token }}
+          CRAN_SNAPSHOT: "2026-10-01"
+          AMPH_FORECAST_SUITE_PAT: ${{ secrets.AMPH_FORECAST_SUITE_PAT }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          options(repos = c(CRAN = "https://packagemanager.posit.co/cran/latest"))
+          options(
+            repos = c(
+              CRAN = sprintf("https://packagemanager.posit.co/cran/__linux__/noble/%s", Sys.getenv("CRAN_SNAPSHOT"))
+            )
+          )
+
           cran_pkgs <- c(
-            "rmarkdown", "knitr", "kableExtra", "tidyverse", "jsonlite",
-            "epidatr", "epiprocess", "lubridate", "readr", "gt", "scales",
-            "ggplot2", "janitor", "tidyr", "stringr", "maps"
+            "rmarkdown", "tidyverse", "jsonlite", "epidatr", "epiprocess",
+            "lubridate", "readr", "gt", "scales", "ggplot2", "janitor",
+            "tidyr", "stringr", "maps", "remotes"
           )
           missing_cran <- setdiff(cran_pkgs, rownames(installed.packages()))
           if (length(missing_cran)) {
-            install.packages(missing_cran, dependencies = TRUE)
-          }
-          if (!requireNamespace("remotes", quietly = TRUE)) {
-            install.packages("remotes")
-          }
-          github_pat <- Sys.getenv("GITHUB_PAT", unset = "")
-          if (!nzchar(github_pat)) {
-            stop("Missing GitHub token for AMPHForecastSuite installation.")
-          }
-          desc_url <- "https://api.github.com/repos/ACCIDDA/AMPH_Forecast_Suite/contents/DESCRIPTION?ref=HEAD"
-          status <- system2(
-            "curl",
-            c(
-              "-sS", "-o", "/dev/null", "-w", "%{http_code}",
-              "-H", paste("Authorization: Bearer", github_pat),
-              "-H", "Accept: application/vnd.github+json",
-              desc_url
-            ),
-            stdout = TRUE,
-            stderr = TRUE
-          )
-          status_code <- suppressWarnings(as.integer(tail(status, 1)))
-          if (is.na(status_code) || status_code < 200 || status_code >= 300) {
-            stop(
-              "GitHub API access preflight failed for ACCIDDA/AMPH_Forecast_Suite DESCRIPTION (HTTP ",
-              ifelse(is.na(status_code), "unknown", status_code), ")."
+            install.packages(
+              missing_cran,
+              dependencies = c("Depends", "Imports", "LinkingTo")
             )
           }
-          Sys.setenv(GITHUB_TOKEN = github_pat)
+
+          github_token <- Sys.getenv("AMPH_FORECAST_SUITE_PAT", unset = "")
+          if (!nzchar(github_token)) {
+            github_token <- Sys.getenv("GITHUB_TOKEN", unset = "")
+          }
+
           if (!requireNamespace("AMPHForecastSuite", quietly = TRUE)) {
-            remotes::install_github("ACCIDDA/AMPH_Forecast_Suite")
+            tryCatch(
+              remotes::install_github(
+                "ACCIDDA/AMPH_Forecast_Suite",
+                auth_token = if (nzchar(github_token)) github_token else NULL,
+                dependencies = NA,
+                upgrade = "never"
+              ),
+              error = function(e) {
+                msg <- paste0(
+                  "Failed to install ACCIDDA/AMPH_Forecast_Suite. ",
+                  "If this repository is private, set the AMPH_FORECAST_SUITE_PAT ",
+                  "repository secret with read access to ACCIDDA/AMPH_Forecast_Suite.\n",
+                  "Original error: ", conditionMessage(e)
+                )
+                stop(msg, call. = FALSE)
+              }
+            )
           }
           required <- c(cran_pkgs, "AMPHForecastSuite")
           missing <- required[!vapply(required, requireNamespace, logical(1), quietly = TRUE)]
           if (length(missing)) {
             stop("Required packages are unavailable: ", paste(missing, collapse = ", "))
           }
+        shell: Rscript {0}
+
+      - name: Verify package availability
+        run: |
+          required_namespaces <- c(
+            "rmarkdown", "AMPHForecastSuite", "tidyverse", "jsonlite", "epidatr",
+            "epiprocess", "lubridate", "readr", "gt", "scales", "ggplot2",
+            "janitor", "tidyr", "stringr", "maps"
+          )
+          missing <- required_namespaces[!vapply(required_namespaces, requireNamespace, logical(1), quietly = TRUE)]
+          if (length(missing)) {
+            stop(sprintf("Missing required R packages: %s", paste(missing, collapse = ", ")), call. = FALSE)
+          }
+        shell: Rscript {0}
+
+      - name: Dependency diagnostics
+        env:
+          CRAN_SNAPSHOT: "2026-10-01"
+        run: |
+          options(
+            repos = c(
+              CRAN = sprintf("https://packagemanager.posit.co/cran/__linux__/noble/%s", Sys.getenv("CRAN_SNAPSHOT"))
+            )
+          )
+          cat("R version:", R.version.string, "\n")
+          cat("Repository:", getOption("repos")[["CRAN"]], "\n")
+          sessionInfo()
         shell: Rscript {0}
 
       - name: Render site
