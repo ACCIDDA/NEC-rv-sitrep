@@ -202,7 +202,7 @@ today <- lubridate::today(tzone = "America/Denver")
 data_date <- as.character(today)
 #data_date <- as.character(floor_date(today, unit = "week", week_start = 7) - 1)
 #fc_date <- as.Date(floor_date(today, unit = "week", week_start = 7) - 1 + 7)
-fc_date <- as.Date(floor_date(today, unit = "week", week_start = 7) - 1)
+forecast_date <- as.Date(floor_date(today, unit = "week", week_start = 7) - 1)
 
 respiratory_season_labels <- function(dates) {
   dates <- as.Date(dates)

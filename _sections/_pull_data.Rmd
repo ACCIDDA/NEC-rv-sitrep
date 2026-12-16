@@ -1,3 +1,4 @@
+
 ```{r pull-nhsn, cache=FALSE, include=FALSE}
 
 pull_one_nhsn <- function(disease, geo_id) {
@@ -5,7 +6,7 @@ pull_one_nhsn <- function(disease, geo_id) {
     AMPHForecastSuite::get_nhsn_data(
       disease = disease,
       geo_values = tolower(geo_id),
-      forecast_date = data_date,
+      forecast_date = forecast_date,
       save_data = FALSE
     ),
     error = function(e) {
@@ -23,16 +24,14 @@ pull_one_nhsn <- function(disease, geo_id) {
   res
 }
 
-
-
+.param <- tidyr::expand_grid(disease = forecast_diseases %||% forecast_diseases, geo = geo_ids)
+# Note: keep your existing expansion if it used forecast_diseases directly:
 .param <- tidyr::expand_grid(disease = forecast_diseases, geo = geo_ids)
 
 nhsn <- purrr::map2_dfr(.param$disease, .param$geo, pull_one_nhsn) %>%
   janitor::clean_names()
 
-
 # Standardize common fields if needed (align to hubverse style)
-
 if (!"target_end_date" %in% names(nhsn) && "time_value" %in% names(nhsn)) {
   nhsn <- nhsn %>% mutate(target_end_date = as.Date(time_value) + 6)
 }
@@ -43,19 +42,10 @@ if (!"geo_value" %in% names(nhsn) && "abbreviation" %in% names(nhsn)) {
   nhsn <- nhsn %>% mutate(geo_value = tolower(abbreviation))
 }
 
-# Attach location names
+# Safely get loc_data if available
+ld <- get0("loc_data", ifnotfound = NULL)
 
-if (exists("loc_data")) {
-  nhsn <- nhsn %>%
-    dplyr::left_join(
-      loc_data %>% dplyr::select(abbreviation, location, location_name),
-      by = "abbreviation"
-    )
-}
-
-ld <- get0("loc_data",
-           ifnotfound = NULL)
-
+# Let ensure_locations handle abbreviation creation and loc_data joining cleanly
 nhsn <- ensure_locations(nhsn,
                          geo_ids = geo_ids,
                          state_names = state_names,
@@ -63,7 +53,7 @@ nhsn <- ensure_locations(nhsn,
 
 ```
 
-```{r pull-nssp, cache=FALSE, include=FALSE}
+```{r pull-nssp, include=FALSE}
 
 nssp_signal_map <- list(
   "influenza" = "pct_ed_visits_influenza",
@@ -122,7 +112,7 @@ nssp <- ensure_locations(nssp,
 ```
 
 
-```{r clone-hubs, cache=FALSE, include=FALSE}
+```{r clone-hubs, include=FALSE}
 flu_repo_dir <- clone_hub_repos(disease = "influenza",
                             clone_dir = getwd())
 covid_repo_dir <- clone_hub_repos(disease = "covid",
@@ -133,7 +123,7 @@ rsv_repo_dir <- clone_hub_repos(disease = "rsv",
 ```
 
 
-```{r pull-hub-forecasts, cache=FALSE, include=FALSE}
+```{r pull-hub-forecasts, include=FALSE}
 # Use loc_data (if present) to get hub 'location' codes for the selected states
 ld <- get0("loc_data", ifnotfound = NULL)
 if (!is.null(ld)) {
@@ -149,6 +139,7 @@ if (!is.null(ld)) {
   )
 }
 state_location_ids <- unique(state_loc_lookup$location)
+
 # Generic function: read all model files for a given forecast date
 empty_hub_forecasts <- function() {
   tibble::tibble(
@@ -168,13 +159,14 @@ empty_hub_forecasts <- function() {
 pull_hub_forecasts <- function(repo_dir,
                                disease,
                                hub_name,
-                               forecast_date,
+                               target_date,
                                loc_ids) {
   model_output_dir <- file.path(repo_dir, "model-output")
   if (!dir.exists(model_output_dir)) {
     message("No model-output directory in: ", repo_dir)
     return(empty_hub_forecasts())
   }
+  
   model_dirs <- list.dirs(model_output_dir,
                           recursive = FALSE,
                           full.names = FALSE)
@@ -182,7 +174,7 @@ pull_hub_forecasts <- function(repo_dir,
     file_path <- file.path(
       model_output_dir,
       m,
-      sprintf("%s-%s.csv", forecast_date, m)
+      sprintf("%s-%s.csv", target_date, m)
     )
     if (!file.exists(file_path)) {
       return(tibble::tibble())
@@ -193,6 +185,8 @@ pull_hub_forecasts <- function(repo_dir,
                             output_type_id = readr::col_character(),
                             .default = readr::col_guess()
                           ))
+    if (nrow(df) == 0) return(tibble::tibble())
+    
     # Standard hub columns: "location", "target", "type", "quantile", "value", etc.
     df %>%
       dplyr::filter(
@@ -204,7 +198,7 @@ pull_hub_forecasts <- function(repo_dir,
         disease = disease,
         hub     = hub_name,
         location = as.character(location),
-        forecast_date = as.Date(forecast_date)
+        forecast_date = as.Date(target_date)
       )
   })
 
@@ -219,54 +213,48 @@ pull_hub_forecasts <- function(repo_dir,
   forecasts
 }
 
-# Pull forecasts from each hub repo for the selected forecast_date
+# Pull forecasts using forecast_date instead of hub_date (matching Hubverse file naming)
 flu_forecasts <- pull_hub_forecasts(
-  repo_dir    = flu_repo_dir,
-  disease     = "influenza",
-  hub_name    = "FluSight",
-  forecast_date = fc_date,
-  loc_ids     = state_location_ids
-) %>%
-  dplyr::filter(model == "FluSight-ensemble")
+  repo_dir      = flu_repo_dir,
+  disease       = "influenza",
+  hub_name      = "FluSight",
+  target_date   = forecast_date,
+  loc_ids       = state_location_ids
+)
+if (nrow(flu_forecasts) > 0 && "model" %in% names(flu_forecasts)) {
+  flu_forecasts <- flu_forecasts %>% dplyr::filter(model == "FluSight-ensemble")
+}
 
 covid_forecasts <- pull_hub_forecasts(
-  repo_dir    = covid_repo_dir,
-  disease     = "covid",
-  hub_name    = "COVID-19 Forecast Hub",
-  forecast_date = fc_date,
-  loc_ids     = state_location_ids
-) %>%
-  dplyr::filter(model == "CovidHub-ensemble")
+  repo_dir      = covid_repo_dir,
+  disease       = "covid",
+  hub_name      = "COVID-19 Forecast Hub",
+  target_date   = forecast_date,
+  loc_ids       = state_location_ids
+)
+if (nrow(covid_forecasts) > 5 && "model" %in% names(covid_forecasts)) {
+  covid_forecasts <- covid_forecasts %>% dplyr::filter(model == "CovidHub-ensemble")
+}
 
 rsv_forecasts <- pull_hub_forecasts(
-  repo_dir    = rsv_repo_dir,
-  disease     = "rsv",
-  hub_name    = "RSV Forecast Hub",
-  forecast_date = fc_date,
-  loc_ids     = state_location_ids
-) %>%
-  dplyr::filter(model == "RSVHub-ensemble")
+  repo_dir      = rsv_repo_dir,
+  disease       = "rsv",
+  hub_name      = "RSV Forecast Hub",
+  target_date   = forecast_date,
+  loc_ids       = state_location_ids
+)
+if (nrow(rsv_forecasts) > 0 && "model" %in% names(rsv_forecasts)) {
+  # Change "RSVHub-ensemble" to match the actual ensemble model folder name in the RSV repo if different
+  rsv_forecasts <- rsv_forecasts %>% dplyr::filter(model == "RSVHub-ensemble")
+}
 
 ```
 
 
-```{r prepare-forecasts, cache=FALSE, include=FALSE}
+```{r prepare-forecasts, include=FALSE}
 
-# Combine hub ensemble forecasts you already pulled (and filtered to ensemble)
-hub_fc_raw <- bind_rows(flu_forecasts, covid_forecasts, rsv_forecasts) %>%
-  mutate(
-    disease_label = toupper(disease),
-    location = as.character(location)
-  ) %>%
-  left_join(
-    state_loc_lookup %>%
-      transmute(
-        location  = as.character(location),   # hub location (FIPS)
-        geo_value = toupper(abbreviation)      # NHSN geo_value
-      ),
-    by = "location"
-  )
-
+# Combine hub ensemble forecasts
+hub_fc_raw <- bind_rows(flu_forecasts, covid_forecasts, rsv_forecasts)
 
 # Build target_end_date for plotting (prefer column if it exists; else parse from `target`)
 target_date_from_name <- as.Date(stringr::str_extract(hub_fc_raw$target, "\\d{4}-\\d{2}-\\d{2}"))
@@ -318,6 +306,19 @@ for (quantile_name in c("0.25", "0.75")) {
 hub_fc_pi <- hub_fc_pi_wide %>%
   rename(fc_lo = `0.25`, fc_hi = `0.75`)
 
+  # Ribbon interval
+  hub_fc_pi <- hub_fc_q %>%
+    filter(output_type_id %in% c(0.25, 0.75)) %>%
+    transmute(
+      geo_value,
+      target_end_date,
+      disease_label,
+      output_type_id,
+      value
+    ) %>%
+    tidyr::pivot_wider(names_from = output_type_id, values_from = value) %>%
+    rename(fc_lo = `0.25`, fc_hi = `0.75`) 
+}
 
 ```
 

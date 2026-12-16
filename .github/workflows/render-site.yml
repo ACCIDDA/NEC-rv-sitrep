@@ -85,6 +85,11 @@ jobs:
               }
             )
           }
+          required <- c(cran_pkgs, "AMPHForecastSuite")
+          missing <- required[!vapply(required, requireNamespace, logical(1), quietly = TRUE)]
+          if (length(missing)) {
+            stop("Required packages are unavailable: ", paste(missing, collapse = ", "))
+          }
         shell: Rscript {0}
 
       - name: Verify package availability
@@ -122,14 +127,9 @@ jobs:
 
       - name: Commit and push changes
         run: |
-          git add -u
+          git add docs/
           if git diff --cached --quiet; then
             echo "No tracked changes to commit."
-            exit 0
-          fi
-          if git diff --cached --quiet -- docs/; then
-            echo "Tracked changes exist, but docs/ is unchanged. Skipping commit."
-            git reset
             exit 0
           fi
           git config user.name "github-actions[bot]"
