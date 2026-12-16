@@ -9,7 +9,7 @@ pull_one_nhsn <- function(disease, geo_id) {
       save_data = FALSE
     ),
     error = function(e) {
-      message(sprintf(
+      warning(sprintf(
         "get_nhsn_data() failed for disease=%s, geo=%s: %s",
         disease, geo_id, conditionMessage(e)
       ))
@@ -82,7 +82,7 @@ pull_nssp <- function(disease, geo_id) {
       geo_values = tolower(geo_id)
     ),
     error = function(e) {
-      message(sprintf("NSSP pull failed for %s/%s: %s", disease, geo_id, conditionMessage(e)))
+      warning(sprintf("NSSP pull failed for %s/%s: %s", disease, geo_id, conditionMessage(e)))
       tibble::tibble()
     }
   )
@@ -150,6 +150,21 @@ if (!is.null(ld)) {
 }
 state_location_ids <- unique(state_loc_lookup$location)
 # Generic function: read all model files for a given forecast date
+empty_hub_forecasts <- function() {
+  tibble::tibble(
+    location = character(),
+    target = character(),
+    output_type = character(),
+    output_type_id = character(),
+    value = double(),
+    horizon = integer(),
+    model = character(),
+    disease = character(),
+    hub = character(),
+    forecast_date = as.Date(character())
+  )
+}
+
 pull_hub_forecasts <- function(repo_dir,
                                disease,
                                hub_name,
@@ -158,12 +173,12 @@ pull_hub_forecasts <- function(repo_dir,
   model_output_dir <- file.path(repo_dir, "model-output")
   if (!dir.exists(model_output_dir)) {
     message("No model-output directory in: ", repo_dir)
-    return(tibble::tibble())
+    return(empty_hub_forecasts())
   }
   model_dirs <- list.dirs(model_output_dir,
                           recursive = FALSE,
                           full.names = FALSE)
-  purrr::map_dfr(model_dirs, function(m) {
+  forecasts <- purrr::map_dfr(model_dirs, function(m) {
     file_path <- file.path(
       model_output_dir,
       m,
@@ -192,6 +207,16 @@ pull_hub_forecasts <- function(repo_dir,
         forecast_date = as.Date(forecast_date)
       )
   })
+
+  if (nrow(forecasts) == 0) {
+    message(sprintf(
+      "No hospital forecast files found for disease=%s, forecast_date=%s.",
+      disease, forecast_date
+    ))
+    return(empty_hub_forecasts())
+  }
+
+  forecasts
 }
 
 # Pull forecasts from each hub repo for the selected forecast_date
@@ -244,13 +269,16 @@ hub_fc_raw <- bind_rows(flu_forecasts, covid_forecasts, rsv_forecasts) %>%
 
 
 # Build target_end_date for plotting (prefer column if it exists; else parse from `target`)
+target_date_from_name <- as.Date(stringr::str_extract(hub_fc_raw$target, "\\d{4}-\\d{2}-\\d{2}"))
+if ("target_end_date" %in% names(hub_fc_raw)) {
+  hub_fc_raw <- hub_fc_raw %>%
+    mutate(target_end_date = dplyr::coalesce(as.Date(.data$target_end_date), target_date_from_name))
+} else {
+  hub_fc_raw <- hub_fc_raw %>%
+    mutate(target_end_date = target_date_from_name)
+}
+
 hub_fc_raw <- hub_fc_raw %>%
-  mutate(
-    target_end_date = dplyr::case_when(
-      "target_end_date" %in% names(.) ~ as.Date(.data$target_end_date),
-      TRUE ~ as.Date(str_extract(.data$target, "\\d{4}-\\d{2}-\\d{2}"))
-    )
-  ) %>%
   filter(!is.na(.data$target_end_date),
          horizon >= 0)
 
@@ -270,7 +298,7 @@ hub_fc_med <- hub_fc_q %>%
   )
 
 # Ribbon interval (edit quantiles if you want 95% etc.)
-hub_fc_pi <- hub_fc_q %>%
+hub_fc_pi_wide <- hub_fc_q %>%
   filter(output_type_id %in% c(0.25, 0.75)) %>%
   transmute(
     geo_value,
@@ -279,8 +307,16 @@ hub_fc_pi <- hub_fc_q %>%
     output_type_id,
     value
   ) %>%
-  tidyr::pivot_wider(names_from =output_type_id, values_from = value) %>%
-  rename(fc_lo = `0.25`, fc_hi = `0.75`) 
+  tidyr::pivot_wider(names_from = output_type_id, values_from = value)
+
+for (quantile_name in c("0.25", "0.75")) {
+  if (!quantile_name %in% names(hub_fc_pi_wide)) {
+    hub_fc_pi_wide[[quantile_name]] <- rep(NA_real_, nrow(hub_fc_pi_wide))
+  }
+}
+
+hub_fc_pi <- hub_fc_pi_wide %>%
+  rename(fc_lo = `0.25`, fc_hi = `0.75`)
 
 
 ```

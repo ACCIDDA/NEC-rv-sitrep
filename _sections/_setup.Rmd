@@ -204,6 +204,43 @@ data_date <- as.character(today)
 #fc_date <- as.Date(floor_date(today, unit = "week", week_start = 7) - 1 + 7)
 fc_date <- as.Date(floor_date(today, unit = "week", week_start = 7) - 1)
 
+respiratory_season_labels <- function(dates) {
+  dates <- as.Date(dates)
+  dates <- dates[!is.na(dates)]
+  if (!length(dates)) {
+    stop("Cannot label respiratory seasons without observation dates.")
+  }
+
+  latest_date <- max(dates)
+  season_start <- lubridate::year(latest_date) -
+    as.integer(lubridate::month(latest_date) < 10L)
+  season_name <- function(start_year) {
+    sprintf("%d-%02d", start_year, (start_year + 1L) %% 100L)
+  }
+
+  c(
+    current = paste0("Current (", season_name(season_start), ")"),
+    previous = paste0("Previous (", season_name(season_start - 1L), ")")
+  )
+}
+
+latest_observations <- function(data, date_column, today, stale_after_days = 21L) {
+  data %>%
+    dplyr::filter(!is.na(.data[[date_column]])) %>%
+    dplyr::group_by(.data$state_label) %>%
+    dplyr::slice_max(order_by = .data[[date_column]], n = 1, with_ties = FALSE) %>%
+    dplyr::ungroup() %>%
+    dplyr::mutate(
+      days_old = as.integer(today - .data[[date_column]]),
+      freshness = dplyr::if_else(days_old >= stale_after_days, "Delayed", "Recent"),
+      freshness_label = sprintf(
+        "Data through %s (%d days old)",
+        format(.data[[date_column]], "%Y-%m-%d"),
+        days_old
+      )
+    )
+}
+
 # Location reference table from package (if available)
 
 if ("loc_data" %in% data(package = "AMPHForecastSuite")$results[, "Item"]) {
