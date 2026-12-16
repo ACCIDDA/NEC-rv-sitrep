@@ -148,8 +148,8 @@ rsv_vax <- rsv_vax %>%
       as.character(estimate),
       na = c("", "NA", "N/A", "Suppressed")
     ) * 100,
-    line_type = ifelse(geographic_name == "National", "National", "State"),
-    color_group = ifelse(geographic_name == "National", "National", geographic_name)
+    line_type = ifelse(geography_name == "National", "National", "State"),
+    color_group = ifelse(geography_name == "National", "National", geography_name)
   )
 
 current_vax_rsv <- rsv_vax %>%
