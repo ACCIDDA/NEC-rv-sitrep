@@ -60,7 +60,14 @@ cat("<style>
 # --- Download & prepare CDC dataset ---
 
 rt_raw <- readr::read_csv(
-  "https://data.cdc.gov/resource/ahfs-x44r.csv?$limit=500000",
+  paste0(
+    "https://data.cdc.gov/resource/ahfs-x44r.csv?",
+    "$where=estimate_level%3D%27state%27%20AND%20",
+    "state_name%20IN%20(%27Arizona%27,%27Colorado%27,",
+    "%27New%20Mexico%27,%27Utah%27)&",
+    "$order=origin_date%20DESC,target_date%20DESC&",
+    "$limit=500000"
+  ),
   show_col_types = FALSE
 )
 
