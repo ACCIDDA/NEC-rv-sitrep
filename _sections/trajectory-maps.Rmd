@@ -80,18 +80,6 @@ if ("estimate_level" %in% names(rt_raw)) {
   }
 }
 
-rt_df <- rt_raw %>%
-  transmute(
-    rt_date     = origin_date,
-    rt_state    = state_name,
-    disease_raw = disease,
-    trend_raw   = category,
-    p_growing   = p_growing,
-    median      = median,
-    lower_95    = lower_95,
-    upper_95    = upper_95
-  )
-
 disease_lookup <- c(
   covid     = "COVID-19",
   influenza = "Influenza",
@@ -101,6 +89,7 @@ disease_lookup <- c(
 rt_df <- rt_raw %>%
   transmute(
     rt_date     = origin_date,
+    target_date = target_date,
     rt_state    = state_name,
     disease_raw = disease,
     trend_raw   = category,
@@ -165,35 +154,26 @@ disease_lookup <- c(
   rsv = "RSV"
 )
 
-# plotting helper that uses the most recent week for the given disease
+# Select the latest available trend observation for each requested state.
 plot_for_disease <- function(keyword, requested_states) {
- 
-  disease_rows <- rt_df %>%
-  filter(
-    disease_raw == disease_lookup[[keyword]]
-  )
-  
-  # get latest date for this disease across dataset
-  if (nrow(disease_rows) == 0 || all(is.na(disease_rows$rt_date))) {
-    latest_date <- NA
-  } else {
-    latest_date <- max(disease_rows$rt_date, na.rm = TRUE)
-  }
-
-  # take rows for that date; ensure one row per requested state (missing -> NA)
-  if (!is.na(latest_date)) {
-    df_sub <- disease_rows %>% filter(rt_date == latest_date)
-  } else {
-    df_sub <- tibble(disease_raw = NA_character_, rt_state = requested_states, rt_date = as.Date(NA), trend_raw = NA_character_)
-  }
-
   requested <- tibble(
     rt_state = requested_states,
     region = get_state_region(requested_states)
   )
 
-  df_sub <- df_sub %>%
-    mutate(region = get_state_region(rt_state))
+  df_sub <- rt_df %>%
+    filter(disease_raw == disease_lookup[[keyword]]) %>%
+    mutate(
+      region = get_state_region(rt_state),
+      target_date = as.Date(target_date)
+    ) %>%
+    filter(region %in% requested$region, !is.na(rt_date), !is.na(target_date)) %>%
+    group_by(region) %>%
+    arrange(desc(rt_date), desc(target_date)) %>%
+    slice_head(n = 1) %>%
+    ungroup()
+
+  latest_date <- if (nrow(df_sub)) max(df_sub$rt_date) else as.Date(NA)
 
   df_sub2 <- requested %>%
     left_join(df_sub %>% select(region, rt_date, trend_raw, disease_raw), by = "region") %>%
