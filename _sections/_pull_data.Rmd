@@ -1,31 +1,49 @@
 
 ```{r pull-nhsn, cache=FALSE, include=FALSE}
 
+nhsn_signal_map <- c(
+  influenza = "confirmed_admissions_flu_ew",
+  covid = "confirmed_admissions_covid_ew",
+  rsv = "confirmed_admissions_rsv_ew"
+)
+
 pull_one_nhsn <- function(disease, geo_id) {
   res <- tryCatch(
-    AMPHForecastSuite::get_nhsn_data(
-      disease = disease,
+    epidatr::epidata_snapshot(
+      source = "nhsn",
+      signals = nhsn_signal_map[[disease]],
+      geo_type = "state",
       geo_values = tolower(geo_id),
-      forecast_date = forecast_date,
-      save_data = FALSE
+      fill_method = "source"
     ),
     error = function(e) {
       warning(sprintf(
-        "get_nhsn_data() failed for disease=%s, geo=%s: %s",
+        "NHSN V5 data pull failed for disease=%s, geo=%s: %s",
         disease, geo_id, conditionMessage(e)
       ))
-      tibble::tibble()  # return empty tibble 
+      tibble::tibble()
     }
   )
 
-  # Ensure tibble and ensure disease column exists
   res <- tibble::as_tibble(res)
-  if (!"disease" %in% names(res)) res <- dplyr::mutate(res, disease = disease)
-  res
+  if (!nrow(res)) {
+    return(tibble::tibble(
+      geo_value = character(),
+      disease = character(),
+      target_end_date = as.Date(character()),
+      observation = double()
+    ))
+  }
+
+  res %>%
+    dplyr::transmute(
+      geo_value = tolower(.data$geo_value),
+      disease = .env$disease,
+      target_end_date = as.Date(.data$reference_time) + 6,
+      observation = .data$value
+    )
 }
 
-.param <- tidyr::expand_grid(disease = forecast_diseases %||% forecast_diseases, geo = geo_ids)
-# Note: keep your existing expansion if it used forecast_diseases directly:
 .param <- tidyr::expand_grid(disease = forecast_diseases, geo = geo_ids)
 
 nhsn <- purrr::map2_dfr(.param$disease, .param$geo, pull_one_nhsn) %>%
@@ -64,21 +82,35 @@ nssp_signal_map <- list(
 pull_nssp <- function(disease, geo_id) {
   sig <- nssp_signal_map[[disease]]
   res <- tryCatch(
-    epidatr::pub_covidcast(
+    epidatr::epidata_snapshot(
       source     = "nssp",
       signals    = sig,
       geo_type   = "state",
-      time_type  = "week",
-      geo_values = tolower(geo_id)
+      geo_values = tolower(geo_id),
+      fill_method = "source"
     ),
     error = function(e) {
-      warning(sprintf("NSSP pull failed for %s/%s: %s", disease, geo_id, conditionMessage(e)))
+      warning(sprintf("NSSP V5 data pull failed for %s/%s: %s", disease, geo_id, conditionMessage(e)))
       tibble::tibble()
     }
   )
   res <- tibble::as_tibble(res)
-  if (!"disease" %in% names(res)) res <- dplyr::mutate(res, disease = disease)
-  res
+  if (!nrow(res)) {
+    return(tibble::tibble(
+      geo_value = character(),
+      reference_time = as.Date(character()),
+      value = double(),
+      disease = character()
+    ))
+  }
+
+  res %>%
+    dplyr::transmute(
+      geo_value = tolower(.data$geo_value),
+      reference_time = as.Date(.data$reference_time),
+      value = .data$value,
+      disease = .env$disease
+    )
 }
 
 .param_nssp <- tidyr::expand_grid(disease = forecast_diseases, geo = geo_ids)
@@ -91,7 +123,7 @@ nssp <- purrr::map2_dfr(.param_nssp$disease, .param_nssp$geo, pull_nssp) %>%
 nssp <- nssp %>%
   dplyr::mutate(
     abbreviation = toupper(geo_value),
-    week_end = as.Date(time_value),
+    week_end = as.Date(reference_time) + 6,
     ed_pct = value,
     disease = tolower(disease)
   )

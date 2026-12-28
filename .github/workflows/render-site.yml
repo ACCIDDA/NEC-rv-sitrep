@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   render-site:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out repository
@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev \
+            libcurl4-openssl-dev libssl-dev libxml2-dev libfontconfig1-dev libicu-dev \
             libcairo2-dev libfreetype6-dev libharfbuzz-dev libfribidi-dev \
             libpng-dev libjpeg-dev libtiff5-dev
 
